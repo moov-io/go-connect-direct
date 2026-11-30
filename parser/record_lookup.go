@@ -7,12 +7,20 @@ import (
 // Record IDs
 // https://www.ibm.com/docs/en/connect-direct/6.3.0?topic=processes-submitting-process
 
-// LookupRecordID will lookup a code (like CTRC) and return the RecordID for it (Copy Termination Record)
+// LookupRecordID looks up a code (like CTRC) and returns the RecordID for it
+// (Copy Termination Record). The returned value is a copy. Callers can change
+// it without changing the package tables.
+//
+// When the code is not in the table, LookupRecordID returns nil. The parser
+// then stores the ID and leaves Category and Description empty.
+//
+// Codes that start with "QC" map to TcqChange (TCQ queue changes such as QCEX).
 func LookupRecordID(code string) *RecordID {
 	cc := strings.ToUpper(code)
 
 	if strings.HasPrefix(cc, "QC") {
-		return &TcqChange
+		id := TcqChange
+		return &id
 	}
 
 	rc, found := recordCodes[cc]
@@ -87,5 +95,15 @@ var (
 
 		// warnings
 		"XCPK": CheckpointingDisabled,
+
+		// IDs from testdata and common message-ID prefixes (IBM documents that
+		// some record types are the first four characters of the message ID)
+		"XIPT": CommunicationErrors,
+		"RNCF": RemoteNodeConnectionFailed,
+		"FIOX": FileIO,
+		"XCPS": SourceFileOperation,
+		"SCPA": CopyOperation,
+		"XSMG": SystemMessage,
+		"LSMI": SessionMessage,
 	}
 )

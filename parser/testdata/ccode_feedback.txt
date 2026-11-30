@@ -1,0 +1,16 @@
+# Synthetic sample. The FDBK=2 process line is constructed from the header
+# positions. The repository has no captured UNIX summary line with a
+# populated FDBK column. The blank-FDBK lines match the captured fixtures.
+Direct> sel stat ccode(ge,0) pnumber=14;
+===============================================================================
+                           SELECT  STATISTICS
+===============================================================================
+P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
+E RECID LOG TIME            MESSAGE TEXT
+X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID
+-------------------------------------------------------------------------------
+P PSTR  02/03/2026 23:28:45 sample            14                0      XSMG200I
+P CTRC  02/03/2026 23:28:52 sample            14  step01        0      SCPA000I
+P CTRC  02/03/2026 23:28:52 sample       14       step01     8    2    SCPA001E
+===============================================================================
+Select Statistics Completed Successfully.

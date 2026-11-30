@@ -9,7 +9,12 @@ type RecordID struct {
 	Description string
 }
 
+// RecordCategoy is the category of a statistics record.
+// Prefer RecordCategory, which is an alias of this name.
 type RecordCategoy string
+
+// RecordCategory is the preferred name for RecordCategoy.
+type RecordCategory = RecordCategoy
 
 var (
 	CategoryEvent          RecordCategoy = "Event"
@@ -394,5 +399,56 @@ var (
 		ID:          "XCPK",
 		Category:    CategoryProcess,
 		Description: "Checkpointing was disabled for the copy step",
+	}
+
+	// CommunicationErrors is the record ID taken from communication-error
+	// message IDs such as XIPT004I.
+	CommunicationErrors = RecordID{
+		ID:          "XIPT",
+		Category:    CategoryProcess,
+		Description: "Communication errors",
+	}
+
+	// RemoteNodeConnectionFailed is listed in the Connect:Direct recids list.
+	RemoteNodeConnectionFailed = RecordID{
+		ID:          "RNCF",
+		Category:    CategoryEvent,
+		Description: "Remote Connect:Direct server call failed",
+	}
+
+	// FileIO is the record ID taken from file I/O message IDs such as FIOX043E.
+	FileIO = RecordID{
+		ID:          "FIOX",
+		Category:    CategoryProcess,
+		Description: "File I/O",
+	}
+
+	// SourceFileOperation is the record ID taken from source-file message IDs
+	// such as XCPS002I.
+	SourceFileOperation = RecordID{
+		ID:          "XCPS",
+		Category:    CategoryProcess,
+		Description: "Source file operation",
+	}
+
+	// CopyOperation is the record ID taken from copy message IDs such as SCPA000I.
+	CopyOperation = RecordID{
+		ID:          "SCPA",
+		Category:    CategoryProcess,
+		Description: "Copy operation",
+	}
+
+	// SystemMessage is the record ID taken from system message IDs such as XSMG200I.
+	SystemMessage = RecordID{
+		ID:          "XSMG",
+		Category:    CategoryEvent,
+		Description: "System message",
+	}
+
+	// SessionMessage is the record ID taken from session message IDs such as LSMI004I.
+	SessionMessage = RecordID{
+		ID:          "LSMI",
+		Category:    CategoryEvent,
+		Description: "Session message",
 	}
 )

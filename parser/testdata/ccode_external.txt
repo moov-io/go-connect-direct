@@ -1,0 +1,16 @@
+# Synthetic sample. This is not output from a Connect:Direct node.
+# The X lines follow the UNIX sel stat header:
+# X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID
+# The repository has no real Integrated File Agent (Type X) output.
+Direct> sel stat reccat=caex;
+===============================================================================
+                           SELECT  STATISTICS
+===============================================================================
+P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
+E RECID LOG TIME            MESSAGE TEXT
+X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID
+-------------------------------------------------------------------------------
+X EXFA  02/05/2026 22:45:40 FileAgent    cdadmin  cdnode     0    EXFA000I
+X EXFA  02/05/2026 22:46:10 File Agent   cdadmin  cdnode     8    EXFA001E
+===============================================================================
+Select Statistics Completed Successfully.
