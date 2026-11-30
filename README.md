@@ -6,15 +6,20 @@
 
 ## Overview
 
-A library for parsing IBM Connect:Direct statistics. The `parser` package provides utilities for parsing summary statistics and completion codes from IBM Sterling Connect:Direct process logs. It extracts structured data such as record IDs, dates, descriptions, process numbers, completion codes, and message IDs from log input strings.
+`go-connect-direct` is a Go library that parses the summary output of the IBM Sterling Connect:Direct `sel stat` command. It does not submit processes, transfer files, or talk to a Connect:Direct node.
 
-This package is useful for analyzing Connect:Direct process outputs, identifying success/warning/error states, and categorizing events based on predefined record IDs (e.g., copy terminations, session starts/ends, process starts/ends).
+The `parser` package reads summary statistics text and returns structured records. Each record includes a record ID, a log time, a description, a process number when present, a completion code when present, and a message ID when present.
+
+Use this package to inspect captured `sel stat` output and to find failed sends (completion codes 8 and 16).
 
 Key features:
-- Parses log lines into a `SummaryStats` struct.
-- Supports lookup of record IDs for various Connect:Direct events and processes.
-- Handles completion codes: Success (0), Warning (4), Error (8), Catastrophic Error (16).
-- Categorizes records into Event, Process, or External Source.
+
+- Parses summary log lines into a `SummaryStats` value
+- Looks up record IDs for Connect:Direct events and processes
+- Handles completion codes: Success (0), Warning (4), Error (8), Catastrophic Error (16)
+- Categorizes records as Event, Process, or External Source
+
+The module requires Go 1.25 or later.
 
 ## Installation
 
@@ -24,7 +29,23 @@ To install the package, use Go modules:
 go get github.com/moov-io/go-connect-direct
 ```
 
-Replace `moov-io/go-connect-direct` with the actual repository owner if this is hosted on GitHub.
+## Capture of `sel stat` output
+
+The parser accepts the summary form of `sel stat` (`detail=no`, the default). It does not parse the detail form (`sel stat ... detail` or `detail=yes`). When the input contains no summary records, `ParseCCode` returns an error.
+
+On a UNIX node, run the `direct` CLI and capture the command output:
+
+```bash
+echo "sel stat ccode(ge,0) pnumber=18;" | direct
+```
+
+Or use the interactive CLI:
+
+```
+Direct> sel stat ccode(ge,0) pnumber=18;
+```
+
+Pass the captured text to `ParseCCode` or `ParseCCodeIn`.
 
 ## Usage
 
@@ -36,7 +57,7 @@ import "github.com/moov-io/go-connect-direct/parser"
 
 ### Parsing Log Input
 
-The primary function is `ParseCCode(input string) (SummaryStats, error)`, which takes a raw log string and returns parsed statistics.
+The primary function is `ParseCCode(input string) (SummaryStats, error)`. Dates are parsed in UTC. The summary line has no time zone. If you need the node's local time, call `ParseCCodeIn(input, loc)` and pass the node's location.
 
 Example:
 
@@ -63,15 +84,15 @@ func main() {
 	}
 
 	for _, stat := range stats.Stats {
-		fmt.Printf("ID: %s, Date: %s, Description: %s, Code: %d\n",
-			stat.ID.ID, stat.Date.Format("2006-01-02 15:04:05"), stat.Description, stat.Code)
+		fmt.Printf("Type: %s, ID: %s, Date: %s, Description: %s, Code: %d\n",
+			stat.Type, stat.ID.ID, stat.Date.Format("2006-01-02 15:04:05"), stat.Description, stat.Code)
 	}
 }
 ```
 
 ### Looking Up Record IDs
 
-Use `LookupRecordID(code string) *RecordID` to retrieve details for a given record code.
+Use `LookupRecordID(code string) *RecordID` to retrieve details for a given record code. The function returns a copy. If the code is unknown, it returns nil. In that case the parser stores the ID and leaves `Category` and `Description` empty.
 
 Example:
 
@@ -85,21 +106,24 @@ if rid != nil {
 ### Completion Codes
 
 Predefined constants for completion codes:
+
 - `CompletionCodeSuccess = 0`
 - `CompletionCodeWarning = 4`
 - `CompletionCodeError = 8`
 - `CompletionCodeCatastrophicError = 16`
 
-You can filter stats by code using `SummaryStats.ByCode(code int)`.
+You can filter process records by completion code with `SummaryStats.ByCodes(codes ...int)`. `ByCodes` returns only Type "P" records. Event records (Type "E") have no completion-code column and are not returned. External records (Type "X") also are not returned.
 
 ### Supported Record IDs
 
-The package defines numerous `RecordID` constants based on IBM Connect:Direct documentation. Examples include:
+The package defines numerous `RecordID` values based on IBM Connect:Direct documentation. Examples include:
 
 - `CopyTerminationRecord` ("CTRC"): Copy Termination Record (Process category)
 - `ProcessStarted` ("PSTR"): Process started (Event category)
 - `SessionStarted` ("SSTR"): Session started (Event category)
 - `CheckpointingDisabled` ("XCPK"): Checkpointing was disabled for the copy step (Process category)
+- `CommunicationErrors` ("XIPT"): Communication errors (Process category)
+- `RemoteNodeConnectionFailed` ("RNCF"): Remote Connect:Direct server call failed (Event category)
 
 For a full list, refer to the source code or GoDoc.
 
@@ -111,40 +135,53 @@ type SummaryStats struct {
 	Stats []SummaryStat
 }
 ```
-- `ByCode(code int) []SummaryStat`: Filters stats by completion code.
+- `ByCodes(codes ...int) []SummaryStat`: Returns Type "P" records whose completion code is in `codes`.
 
 ### SummaryStat
 ```go
 type SummaryStat struct {
+	Type          string    // "P" (process), "E" (event), or "X" (external)
 	ID            RecordID
-	Date          time.Time
-	Description   string
-	ProcessNumber string
-	Code          int
-	MessageID     string
+	Date          time.Time // UTC from ParseCCode; node's location from ParseCCodeIn
+	Description   string    // PNAME for Type "P", message text for Type "E", APP DESC for Type "X"
+	ProcessNumber string    // process number for Type "P"
+	StepName      string    // STEPNAME for Type "P"; empty when the column is blank
+	Code          int       // CCOD for Type "P" and Type "X"
+	Feedback      int       // FDBK for Type "P"; 0 when the column is blank
+	MessageID     string    // MSGID for Type "P" and Type "X"
+	UserID        string    // USID for Type "X"
+	NodeName      string    // NODENAME for Type "X"
 }
 ```
+
+Event continuation lines, such as `. FRWL=N` under a Type "E" message, are ignored.
 
 ### RecordID
 ```go
 type RecordID struct {
 	ID          string
-	Category    RecordCategoy
+	Category    RecordCategory
 	Description string
 }
 ```
 
-### RecordCategoy
+### RecordCategory
 ```go
+type RecordCategory = RecordCategoy
 type RecordCategoy string
 ```
+
+`RecordCategory` is an alias of `RecordCategoy`. The original name remains.
+
 - `CategoryEvent = "Event"`
 - `CategoryProcess = "Process"`
 - `CategoryExternalSource = "External Source"`
 
 ## Error Handling
 
-The parser returns errors for invalid date formats, malformed lines, or integer parsing issues. Ensure input logs follow the expected format (e.g., lines with fields separated by spaces, starting after a hyphen row).
+`ParseCCode` returns an error when no summary records are parsed, when a date cannot be parsed, or when a completion or feedback code is not an integer. A short process line is skipped. Continuation lines are skipped. The detail form of `sel stat` is not supported and returns the "no statistics records parsed" error.
+
+The input must include a hyphen separator line (`------`) before the records, as in standard `sel stat` summary output.
 
 ## Contributing
 
@@ -159,6 +196,8 @@ Contributions are welcome! Please submit a pull request or open an issue for bug
 ## License
 
 This package is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
+See [CHANGELOG.md](CHANGELOG.md) and the git tags for the release history.
 
 ## Acknowledgments
 
