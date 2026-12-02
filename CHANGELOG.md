@@ -1,4 +1,4 @@
-## Unreleased
+## v0.3.0 (Released 2026-12-02)
 
 IMPROVEMENTS
 
@@ -17,6 +17,7 @@ BUG FIXES
 BUILD
 
 - Replace the makefile with `build`, `test` and `check` targets. `make check` no longer uses wasm or the ach module
+- Update the Go dependencies to their latest versions
 
 DOCUMENTATION
 
