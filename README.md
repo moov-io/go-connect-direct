@@ -212,9 +212,22 @@ type RecordCategoy string
 
 ## Error Handling
 
-`ParseCCode` returns an error when no summary records are parsed, when a date cannot be parsed, or when a completion or feedback code is not an integer. A short process line is skipped. Continuation lines are skipped. The detail form of `sel stat` is not supported and returns the "no statistics records parsed" error.
+`ParseCCode` returns an error in these conditions:
 
-The input must include a hyphen separator line (`------`) before the records, as in standard `sel stat` summary output.
+- No summary records are parsed.
+- A date cannot be parsed.
+- A completion or feedback code is not an integer.
+- A Type "P" or Type "X" record is incomplete.
+
+A Type "P" record is incomplete when PNAME, PNUMBER, CCOD or MSGID is missing. This applies with and without a header row. STEPNAME and FDBK can be blank. A Type "X" record is incomplete when CCOD or MSGID is missing. Without a header row, a Type "X" record must have all of its fields. The parser does not skip an incomplete record. It returns an error, so a failure is not lost.
+
+Continuation lines are skipped. The detail form of `sel stat` is not supported and returns an error.
+
+The input must include a start separator line before the records and an end separator line after the records, as in standard `sel stat` summary output. The parser removes the spaces around each line. Then a start separator line must contain six or more hyphens (`------`) and nothing else. An end separator line must contain six or more equals signs (`======`) and nothing else. When a message contains `------` or `======`, the message stays part of its record.
+
+The input can contain more than one report, for example two captures in one file. `ParseCCode` returns the records of all reports in input order. It ignores text between reports. A header row applies only to the report that follows it. A later report without a header row does not use the header row of an earlier report.
+
+The parser removes the same indentation from header rows and records. Input with uniform indentation gives the same result as input without indentation.
 
 Include the full header lines to get a correct result. See [Parsing Log Input](#parsing-log-input).
 

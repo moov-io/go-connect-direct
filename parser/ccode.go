@@ -106,8 +106,22 @@ const (
 // The fallback can read completion code 8 and feedback code 2 as completion
 // code 2. A blank step name can cause that result.
 //
-// It processes the input string, identifying lines after a hyphen separator (------) and before an equals separator (======),
-// parsing each valid line into a SummaryStat. Lines are expected in formats like:
+// It reads the records after a start separator line and before an end
+// separator line. After surrounding whitespace is removed, a start separator
+// line has six or more hyphens (------) and nothing else. An end separator
+// line has six or more equals signs (======) and nothing else. A message
+// that contains ------ or ====== stays part of its record.
+//
+// The input can hold more than one report, for example two concatenated
+// captures. ParseCCode returns the records of all reports in input order. It
+// ignores text between reports. Column headers apply only to the next report.
+// A later report without headers does not use the headers of an earlier
+// report.
+//
+// Header columns and records are read from trimmed lines, so uniformly
+// indented input is parsed the same as input without indentation.
+//
+// Each record line is parsed into a SummaryStat. Lines are expected in formats like:
 //
 //	P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
 //	E RECID LOG TIME            MESSAGE TEXT
@@ -126,8 +140,12 @@ const (
 //
 //	sel stat ccode(ge,0) pnumber=18;
 //
-// If a date or completion code cannot be parsed, or if no statistics records
-// are parsed, an error is returned.
+// If a date or completion code cannot be parsed, if a Type "P" or Type "X"
+// record is incomplete, or if no statistics records are parsed, an error is
+// returned. A Type "P" record is incomplete when PNAME, PNUMBER, CCOD or MSGID
+// is missing. STEPNAME and FDBK can be blank. A Type "X" record is incomplete
+// when CCOD or MSGID is missing, or, without a header row, when it has fewer
+// than nine fields.
 func ParseCCode(input string) (SummaryStats, error) {
 	return ParseCCodeIn(input, time.UTC)
 }
@@ -147,10 +165,13 @@ func ParseCCodeIn(input string, loc *time.Location) (SummaryStats, error) {
 	var processCols *headerColumns
 	var extraCols *headerColumns
 
-	// Find the row with a bunch of hyphens
-	var shouldParseLine bool
+	// inReport is true between a start separator (------) and an end
+	// separator (======). The input can hold more than one report.
+	var inReport bool
 	for _, line := range lines {
 		line = strings.TrimSuffix(line, "\r")
+		// Header positions and record fields both come from the trimmed
+		// line, so uniformly indented input gives the same fields.
 		trimmed := strings.TrimSpace(line)
 
 		if cols, ok := parseProcessHeader(trimmed); ok {
@@ -165,17 +186,23 @@ func ParseCCodeIn(input string, loc *time.Location) (SummaryStats, error) {
 			continue
 		}
 
-		if strings.Contains(trimmed, "------") {
-			shouldParseLine = true
+		if isStartSeparator(trimmed) {
+			inReport = true
 			continue
 		}
-		// Stop when we see a line of equals again
-		if shouldParseLine && strings.Contains(trimmed, "======") {
-			break
+		if isEndSeparator(trimmed) {
+			if inReport {
+				// The report ended. Clear its headers so that a later
+				// report without headers does not use them.
+				inReport = false
+				processCols = nil
+				extraCols = nil
+			}
+			continue
 		}
 
-		// Skip lines when we aren't actively parsing
-		if !shouldParseLine {
+		// Skip lines outside of a report, such as text between reports.
+		if !inReport {
 			continue
 		}
 
@@ -208,7 +235,7 @@ func ParseCCodeIn(input string, loc *time.Location) (SummaryStats, error) {
 
 			switch cols[0] {
 			case "P": // process
-				rec, err := parseSummaryProcessRecord(cols, line, processCols, loc)
+				rec, err := parseSummaryProcessRecord(cols, trimmed, processCols, loc)
 				if err != nil {
 					return out, fmt.Errorf("parsing process record: %v", err)
 				}
@@ -226,7 +253,7 @@ func ParseCCodeIn(input string, loc *time.Location) (SummaryStats, error) {
 				}
 
 			case "X": // external records
-				rec, err := parseSummaryExtraRecord(cols, line, extraCols, loc)
+				rec, err := parseSummaryExtraRecord(cols, trimmed, extraCols, loc)
 				if err != nil {
 					return out, fmt.Errorf("parsing extra record: %v", err)
 				}
@@ -273,11 +300,14 @@ func parseSummaryProcessRecord(cols []string, line string, layout *headerColumns
 	//
 	//   P CTRC  02/03/2026 23:28:52 sample            14  step01        8  2   SCPA001E
 
-	if layout == nil && len(cols) < 8 {
-		return nil, nil
-	}
-	if len(cols) < 4 {
-		return nil, nil
+	//
+	// An incomplete record returns an error. Without a header row, the line
+	// needs PNAME, PNUMBER, CCOD and MSGID tokens. With a header row, the
+	// PNAME, PNUMBER, CCOD and MSGID columns must not be blank. STEPNAME and
+	// FDBK can be blank.
+
+	if len(cols) < 4 || (layout == nil && len(cols) < 8) {
+		return nil, incompleteRecordError(cols[1], "")
 	}
 
 	rec := &SummaryStat{
@@ -292,6 +322,12 @@ func parseSummaryProcessRecord(cols []string, line string, layout *headerColumns
 	rec.Date = date
 
 	if layout != nil {
+		for _, name := range []string{"PNAME", "PNUMBER", "CCOD", "MSGID"} {
+			if layout.value(line, name) == "" {
+				return rec, incompleteRecordError(cols[1], name)
+			}
+		}
+
 		rec.Description = layout.value(line, "PNAME")
 		rec.ProcessNumber = layout.value(line, "PNUMBER")
 		rec.StepName = layout.value(line, "STEPNAME")
@@ -319,7 +355,7 @@ func parseProcessRecordFields(rec *SummaryStat, rest []string) (*SummaryStat, er
 	// For example, the parser can read completion code 8 and feedback code 2
 	// as completion code 2.
 	if len(rest) < 4 {
-		return nil, nil
+		return rec, incompleteRecordError(rec.ID.ID, "")
 	}
 
 	rec.MessageID = rest[len(rest)-1]
@@ -396,12 +432,13 @@ func parseSummaryExtraRecord(cols []string, line string, layout *headerColumns, 
 	// The repository has no real Integrated File Agent output. Samples used
 	// in tests follow this header. It is not verified whether APP DESC can
 	// contain spaces, or whether USID or NODENAME can be blank.
+	//
+	// An incomplete record returns an error. Without a header row, the line
+	// needs APP DESC, USID, NODENAME, CCOD and MSGID tokens. With a header
+	// row, the CCOD and MSGID columns must not be blank.
 
-	if layout == nil && len(cols) < 9 {
-		return nil, nil
-	}
-	if len(cols) < 4 {
-		return nil, nil
+	if len(cols) < 4 || (layout == nil && len(cols) < 9) {
+		return nil, incompleteRecordError(cols[1], "")
 	}
 
 	rec := &SummaryStat{
@@ -416,6 +453,12 @@ func parseSummaryExtraRecord(cols []string, line string, layout *headerColumns, 
 	rec.Date = date
 
 	if layout != nil {
+		for _, name := range []string{"CCOD", "MSGID"} {
+			if layout.value(line, name) == "" {
+				return rec, incompleteRecordError(cols[1], name)
+			}
+		}
+
 		rec.Description = layout.value(line, "APP DESC")
 		rec.UserID = layout.value(line, "USID")
 		rec.NodeName = layout.value(line, "NODENAME")
@@ -440,6 +483,41 @@ func parseSummaryExtraRecord(cols []string, line string, layout *headerColumns, 
 		rec.Description = strings.Join(cols[4:len(cols)-4], " ")
 	}
 	return rec, nil
+}
+
+// incompleteRecordError reports a record that does not have all of its
+// required fields. column is the blank header column, or "" when the line has
+// too few fields.
+func incompleteRecordError(code, column string) error {
+	code = strings.ToUpper(code)
+	if column == "" {
+		return fmt.Errorf("incomplete %s record: too few fields", code)
+	}
+	return fmt.Errorf("incomplete %s record: %s is blank", code, column)
+}
+
+// isStartSeparator reports whether line is a full start separator line: six
+// or more hyphens and nothing else. line must be trimmed.
+func isStartSeparator(line string) bool {
+	return isSeparator(line, '-')
+}
+
+// isEndSeparator reports whether line is a full end separator line: six or
+// more equals signs and nothing else. line must be trimmed.
+func isEndSeparator(line string) bool {
+	return isSeparator(line, '=')
+}
+
+func isSeparator(line string, c byte) bool {
+	if len(line) < 6 {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] != c {
+			return false
+		}
+	}
+	return true
 }
 
 func parseSummaryDate(fields []string, loc *time.Location) (time.Time, error) {

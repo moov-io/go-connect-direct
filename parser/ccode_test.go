@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -477,4 +478,186 @@ func TestRecordCategoryAlias(t *testing.T) {
 	var legacy parser.RecordCategoy = category
 	require.Equal(t, parser.CategoryEvent, legacy)
 	require.Equal(t, "Event", string(category))
+}
+
+func TestParseCCode_MultipleReports(t *testing.T) {
+	stats, err := os.ReadFile(filepath.Join("testdata", "ccode_stats.txt"))
+	require.NoError(t, err)
+	errs, err := os.ReadFile(filepath.Join("testdata", "ccode_error.txt"))
+	require.NoError(t, err)
+
+	first, err := parser.ParseCCode(string(stats))
+	require.NoError(t, err)
+	second, err := parser.ParseCCode(string(errs))
+	require.NoError(t, err)
+
+	got, err := parser.ParseCCode(string(stats) + string(errs))
+	require.NoError(t, err)
+	require.Len(t, got.Stats, 8+15)
+
+	var want []parser.SummaryStat
+	want = append(want, first.Stats...)
+	want = append(want, second.Stats...)
+	require.Equal(t, want, got.Stats)
+	require.Len(t, got.ByCodes(parser.CompletionCodeError), 7)
+}
+
+func TestParseCCode_MultipleReportsIgnoreTextBetween(t *testing.T) {
+	input := `------
+P PSTR  02/03/2026 23:28:45 sample 14 0 XSMG200I
+======
+Select Statistics Completed Successfully.
+P PSTR  02/03/2026 23:28:45 ignored 99 0 XSMG200I
+some other text
+------
+P XIPT  02/05/2026 22:45:40 SENDFILE 21 8 XIPT004I
+======
+`
+	got, err := parser.ParseCCode(input)
+	require.NoError(t, err)
+	require.Len(t, got.Stats, 2)
+	require.Equal(t, "sample", got.Stats[0].Description)
+	require.Equal(t, "SENDFILE", got.Stats[1].Description)
+	require.Equal(t, 8, got.Stats[1].Code)
+}
+
+func TestParseCCode_HeadersResetBetweenReports(t *testing.T) {
+	// The first report has headers. The second report has no headers, so
+	// its lines use the token fallback. The header positions of the first
+	// report would read these lines incorrectly.
+	input := `P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
+X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID
+------
+P PSTR  02/03/2026 23:28:45 sample            14                0      XSMG200I
+======
+------
+P CTRC  02/03/2026 23:28:52 x 7 s 8 2 SCPA001E
+X EXFA  02/05/2026 22:45:40 Agent u n 4 EXFA000I
+======
+`
+	got, err := parser.ParseCCode(input)
+	require.NoError(t, err)
+	require.Len(t, got.Stats, 3)
+	require.Equal(t, parser.SummaryStat{
+		Type:          "P",
+		ID:            parser.CopyTerminationRecord,
+		Date:          time.Date(2026, time.February, 3, 23, 28, 52, 0, time.UTC),
+		Description:   "x",
+		ProcessNumber: "7",
+		StepName:      "s",
+		Code:          8,
+		Feedback:      2,
+		MessageID:     "SCPA001E",
+	}, got.Stats[1])
+	require.Equal(t, "Agent", got.Stats[2].Description)
+	require.Equal(t, "u", got.Stats[2].UserID)
+	require.Equal(t, "n", got.Stats[2].NodeName)
+	require.Equal(t, 4, got.Stats[2].Code)
+}
+
+func TestParseCCode_IndentedInput(t *testing.T) {
+	for _, name := range []string{"ccode_stats.txt", "ccode_feedback.txt", "ccode_external.txt"} {
+		t.Run(name, func(t *testing.T) {
+			bs, err := os.ReadFile(filepath.Join("testdata", name))
+			require.NoError(t, err)
+
+			want, err := parser.ParseCCode(string(bs))
+			require.NoError(t, err)
+
+			lines := strings.Split(string(bs), "\n")
+			for i := range lines {
+				if lines[i] != "" {
+					lines[i] = "    " + lines[i]
+				}
+			}
+			got, err := parser.ParseCCode(strings.Join(lines, "\n"))
+			require.NoError(t, err)
+			require.Equal(t, want.Stats, got.Stats)
+		})
+	}
+
+	t.Run("warning code", func(t *testing.T) {
+		input := `   P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
+   ------------------------------------------------------------------------------
+   P XCPK  02/03/2026 23:28:46 sample            14                4      XCPK005W
+   ==============================================================================
+`
+		got, err := parser.ParseCCode(input)
+		require.NoError(t, err)
+		require.Len(t, got.Stats, 1)
+		require.Equal(t, "sample", got.Stats[0].Description)
+		require.Equal(t, "14", got.Stats[0].ProcessNumber)
+		require.Equal(t, 4, got.Stats[0].Code)
+		require.Equal(t, "XCPK005W", got.Stats[0].MessageID)
+	})
+}
+
+func TestParseCCode_IncompleteRecords(t *testing.T) {
+	const pHeader = "P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID\n"
+	const xHeader = "X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID\n"
+
+	cases := map[string]struct {
+		input string
+		want  string
+	}{
+		"process with header, truncated": {
+			input: pHeader + "------\nP PSTR  02/03/2026 23:28:45 sample\n======\n",
+			want:  "parsing process record: incomplete PSTR record: PNUMBER is blank",
+		},
+		"process with header, no MSGID": {
+			input: pHeader + "------\nP PSTR  02/03/2026 23:28:45 sample            14                0\n======\n",
+			want:  "parsing process record: incomplete PSTR record: MSGID is blank",
+		},
+		"process with header, no time": {
+			input: pHeader + "------\nP PSTR  02/03/2026\n======\n",
+			want:  "parsing process record: incomplete PSTR record: too few fields",
+		},
+		"process without header": {
+			input: "------\nP PSTR  02/03/2026 23:28:45 sample 14 0\n======\n",
+			want:  "parsing process record: incomplete PSTR record: too few fields",
+		},
+		"external with header": {
+			input: xHeader + "------\nX EXFA  02/05/2026 22:45:40 FileAgent    cdadmin  cdnode\n======\n",
+			want:  "parsing extra record: incomplete EXFA record: CCOD is blank",
+		},
+		"external without header": {
+			input: "------\nX EXFA  02/05/2026 22:45:40 cdadmin cdnode 0 EXFA000I\n======\n",
+			want:  "parsing extra record: incomplete EXFA record: too few fields",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := parser.ParseCCode(tc.input)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+
+	t.Run("blank STEPNAME and FDBK are valid", func(t *testing.T) {
+		input := pHeader + "------\nP PSTR  02/03/2026 23:28:45 sample            14                0      XSMG200I\n======\n"
+		got, err := parser.ParseCCode(input)
+		require.NoError(t, err)
+		require.Len(t, got.Stats, 1)
+		require.Empty(t, got.Stats[0].StepName)
+		require.Equal(t, 0, got.Stats[0].Feedback)
+	})
+}
+
+func TestParseCCode_SeparatorInMessage(t *testing.T) {
+	input := "------\n" +
+		"E RNCF  02/05/2026 22:45:40 Remote said ------ then ====== and more\n" +
+		"P XIPT  02/05/2026 22:45:40 SENDFILE 21 8 XIPT004I\n" +
+		"  ======  \n" +
+		"E SUBP  02/05/2026 22:50:40 not parsed\n"
+	got, err := parser.ParseCCode(input)
+	require.NoError(t, err)
+	require.Len(t, got.Stats, 2)
+	require.Equal(t, "Remote said ------ then ====== and more", got.Stats[0].Description)
+	require.Equal(t, 8, got.Stats[1].Code)
+
+	t.Run("short or mixed lines are not separators", func(t *testing.T) {
+		for _, sep := range []string{"-----", "------x", "---=---", "- - - - - -"} {
+			_, err := parser.ParseCCode(sep + "\nP PSTR  02/03/2026 23:28:45 sample 14 0 XSMG200I\n======\n")
+			require.EqualError(t, err, "no statistics records parsed", sep)
+		}
+	})
 }

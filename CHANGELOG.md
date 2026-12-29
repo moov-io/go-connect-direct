@@ -1,5 +1,13 @@
 ## Unreleased
 
+BUG FIXES
+
+- Parse all reports in the input. Before, the parser stopped at the first end separator and dropped the records of later reports. Text between reports is ignored. Header rows apply only to the next report
+- Read header rows and records from trimmed lines. Before, uniformly indented input gave incorrect fields, and a warning code became 0
+- Return an error for an incomplete Type "P" record, with and without a header row. Before, the parser skipped the record or returned it with code 0. STEPNAME and FDBK can be blank
+- Return an error for an incomplete Type "X" record. Before, the parser skipped the record
+- Match only full separator lines. A start separator has six or more hyphens only. An end separator has six or more equals signs only. A message that contains `------` or `======` stays part of its record
+
 DOCUMENTATION
 
 - State that the input must include the full header lines. Add the header lines and the expected output to the example
