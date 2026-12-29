@@ -36,6 +36,12 @@ type SummaryStat struct {
 	// P: Process records (related to process activities, e.g., CAPR category)
 	// E: Event records (related to system events, e.g., CAEV category). Note that these are not necessarily errors—many are informational or lifecycle events (e.g., process started or session ended).
 	// X: External records (related to external component statistics, e.g., CAEX category, such as stats from an Integrated File Agent).
+	//
+	// Type is the first field of the summary line.
+	// Type and RecordID.Category have different meanings.
+	// RecordID.Category comes from the IBM record ID table.
+	// An E SUBP line has Type "E" and Category "Process".
+	// Use Type to determine which type of record the summary line contains.
 	Type string
 
 	ID RecordID
@@ -91,12 +97,25 @@ const (
 // parse the detail form. When the input has no summary records, it returns an
 // error.
 //
+// The input must include the full header lines to get a correct result.
+// The full header lines are the P, E, and X header lines.
+// The parser uses the positions in the P and X header lines to read the fields
+// of P and X records.
+// When the headers are absent, the parser uses a fallback.
+// The parser still reads that input.
+// The fallback can read completion code 8 and feedback code 2 as completion
+// code 2. A blank step name can cause that result.
+//
 // It processes the input string, identifying lines after a hyphen separator (------) and before an equals separator (======),
 // parsing each valid line into a SummaryStat. Lines are expected in formats like:
 //
+//	P RECID LOG TIME            PNAME        PNUMBER  STEPNAME   CCOD FDBK MSGID
+//	E RECID LOG TIME            MESSAGE TEXT
+//	X RECID LOG TIME            APP DESC     USID     NODENAME   CCOD MSGID
+//	-------------------------------------------------------------------------------
 //	E SUBP  02/03/2026 23:28:45 Submit command issued.
 //	P PSTR  02/03/2026 23:28:45 sample            14                0      XSMG200I
-//	X EXFA  02/05/2026 22:45:40 FileAgent        cdadmin  cdnode      0      EXFA000I
+//	X EXFA  02/05/2026 22:45:40 FileAgent    cdadmin  cdnode     0    EXFA000I
 //
 // When LookupRecordID does not know a record ID, the parser stores that ID and
 // leaves Category and Description empty.
@@ -297,6 +316,8 @@ func parseProcessRecordFields(rec *SummaryStat, rest []string) (*SummaryStat, er
 	// PNAME PNUMBER STEPNAME CCOD MSGID (blank FDBK), which matches the
 	// UNIX summary fixtures. A populated FDBK with a blank STEPNAME needs
 	// the header row so the columns can be read by position.
+	// For example, the parser can read completion code 8 and feedback code 2
+	// as completion code 2.
 	if len(rest) < 4 {
 		return nil, nil
 	}

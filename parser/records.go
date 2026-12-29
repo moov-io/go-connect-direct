@@ -3,6 +3,10 @@ package parser
 // Record IDs
 // https://www.ibm.com/docs/en/connect-direct/6.3.0?topic=processes-submitting-process
 
+// RecordID is one entry in the record ID lookup table.
+// Category is the IBM category for that record ID.
+// Category and SummaryStat.Type have different meanings.
+// Use SummaryStat.Type to determine which type of record the summary line contains.
 type RecordID struct {
 	ID          string
 	Category    RecordCategoy
@@ -347,6 +351,10 @@ var (
 		Description: "Shutdown command",
 	}
 
+	// SubmitProcess is the SUBP record ID.
+	// IBM lists SUBP under Process. Category is Process.
+	// A summary line for this ID can start with E. Type is then E.
+	// Use Type to determine which type of record the summary line contains.
 	SubmitProcess = RecordID{
 		ID:          "SUBP",
 		Category:    CategoryProcess,
