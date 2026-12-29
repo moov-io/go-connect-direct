@@ -1,3 +1,11 @@
+## Unreleased
+
+DOCUMENTATION
+
+- State that the input must include the full header lines. Add the header lines and the expected output to the example
+- Explain the difference between `Type` and `ID.Category`
+- Add a shell command that saves `sel stat` output in a file
+
 ## v0.3.0 (Released 2026-12-02)
 
 IMPROVEMENTS
